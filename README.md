@@ -2,7 +2,7 @@
 
 A single-page app that records your GPS position in the browser's localStorage and exports it as CSV.
 
-The whole app, including its styles and script, is the single file `gps-logger.html`.
+The whole app, including its styles and script, is the single file `index.html`.
 
 ## Running
 
