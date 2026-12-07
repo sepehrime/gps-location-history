@@ -1,23 +1,55 @@
 {
   const STORE_KEY = "gpsLogger.points";
   const $ = id => document.getElementById(id);
-  let latest = null;                 // most recent GeolocationPosition
+  let latest = null;                 // most recent GeolocationPosition, null when GPS is lost
+  let storageError = null;           // message set when stored data cannot be read
 
   // ---------- storage ----------
+  class CorruptStorageError extends Error {}
+
+  /**
+   * Read saved points from localStorage.
+   * Returns: array of point records ([] when nothing is stored).
+   * Throws CorruptStorageError if the stored value is not valid JSON or holds invalid records,
+   * so callers never overwrite data they could not read.
+   */
   function loadPoints() {
-    try { return JSON.parse(localStorage.getItem(STORE_KEY)) || []; }
-    catch { return []; }
+    const raw = localStorage.getItem(STORE_KEY);
+    if (raw === null) return [];
+    let points;
+    try { points = JSON.parse(raw); }
+    catch (e) {
+      if (!(e instanceof SyntaxError)) throw e;
+      throw new CorruptStorageError("Saved data is not valid JSON.");
+    }
+    const valid = p => p && typeof p.timestamp_utc === "string"
+      && Number.isFinite(p.latitude) && Number.isFinite(p.longitude);
+    if (!Array.isArray(points) || !points.every(valid)) {
+      throw new CorruptStorageError("Saved data contains invalid records.");
+    }
+    return points;
   }
+
+  /**
+   * Write points to localStorage.
+   * points: array of point records.
+   * Returns: true on success, false if the browser refused the write (quota or blocked storage).
+   */
   function savePoints(points) {
     try { localStorage.setItem(STORE_KEY, JSON.stringify(points)); return true; }
-    catch { return false; }
+    catch (e) {
+      if (!(e instanceof DOMException)) throw e;
+      return false;
+    }
   }
 
   // ---------- quality gate ----------
-  // Decide whether a GPS fix is good enough to save.
-  // Return { ok: true } to save, or { ok: false, reason: "..." } to refuse.
-  // coords has: latitude, longitude, accuracy (meters), altitude, speed, heading
-  // lastPoint is the previously saved record (or undefined).
+  /**
+   * Decide whether a GPS fix is good enough to save.
+   * coords: GeolocationCoordinates (latitude, longitude, accuracy in meters, ...).
+   * lastPoint: the previously saved record, or undefined.
+   * Returns: { ok: true } to save, or { ok: false, reason } to refuse.
+   */
   function shouldSave(coords, lastPoint) {
     const MAX_ACCURACY_M = 100;  // reject fixes fuzzier than this
     const MIN_MOVE_M = 5;        // treat closer saves as duplicates...
@@ -36,7 +68,11 @@
     return { ok: true };
   }
 
-  // Haversine distance between two {latitude, longitude} objects, in meters.
+  /**
+   * Haversine distance between two points.
+   * a, b: objects with latitude and longitude in degrees.
+   * Returns: distance in meters.
+   */
   function distanceMeters(a, b) {
     const R = 6371000, toRad = d => d * Math.PI / 180;
     const dLat = toRad(b.latitude - a.latitude), dLon = toRad(b.longitude - a.longitude);
@@ -46,16 +82,32 @@
 
   // ---------- CSV ----------
   const COLUMNS = ["timestamp_utc","latitude","longitude","accuracy_m","altitude_m","speed_mps","heading_deg","note"];
-  const csvCell = v => {
+
+  /**
+   * Format one value as a CSV cell.
+   * v: any value; null/undefined become an empty cell.
+   * Returns: the cell text. Text starting with = + - @ tab or CR gets a leading ' so
+   * spreadsheets do not run it as a formula; numbers are left alone so negative coordinates stay numeric.
+   */
+  function csvCell(v) {
     if (v === null || v === undefined) return "";
-    const s = String(v);
-    return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
-  };
+    let s = String(v);
+    if (typeof v === "string" && /^[=+\-@\t\r]/.test(s)) s = "'" + s;
+    return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  }
+
+  /**
+   * Build a CSV document from points.
+   * points: array of point records.
+   * Returns: CSV text with a header row.
+   */
   function toCSV(points) {
     const lines = [COLUMNS.join(",")];
     for (const p of points) lines.push(COLUMNS.map(c => csvCell(p[c])).join(","));
     return lines.join("\n") + "\n";
   }
+
+  /** Returns: a dated CSV file name such as gps-log-2026-12-07.csv. */
   function fileName() {
     const d = new Date(), pad = n => String(n).padStart(2, "0");
     return `gps-log-${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}.csv`;
@@ -66,7 +118,28 @@
   function setStatus(text, cls) { $("status").textContent = text; $("status").className = "status " + (cls || ""); }
   function flash(text, warn) { $("msg").textContent = text; $("msg").className = "msg" + (warn ? " warn" : ""); }
 
+  /**
+   * Check stored data once at startup. If it is unreadable, record the error and disable every
+   * button that reads or writes points except Clear, so the data stays in place for recovery.
+   */
+  function checkStorage() {
+    try { loadPoints(); }
+    catch (e) {
+      if (!(e instanceof CorruptStorageError)) throw e;
+      storageError = `${e.message} Saving is disabled so nothing is overwritten. The raw data is still in localStorage under "${STORE_KEY}".`;
+      for (const id of ["saveBtn", "dlBtn", "shareBtn", "copyBtn"]) $(id).disabled = true;
+    }
+  }
+
+  /** Redraw the saved-point count and the table of the latest 20 points. */
   function render() {
+    if (storageError) {
+      $("count").textContent = "?";
+      $("list").innerHTML = "";
+      const d = document.createElement("div"); d.className = "empty"; d.textContent = storageError;
+      $("list").appendChild(d);
+      return;
+    }
     const points = loadPoints();
     $("count").textContent = points.length;
     if (!points.length) { $("list").innerHTML = '<div class="empty">Nothing saved yet.</div>'; return; }
@@ -83,6 +156,10 @@
     if (points.length > 20) { const d = document.createElement("div"); d.className = "empty"; d.textContent = `Showing latest 20 of ${points.length}. All are in the CSV.`; $("list").appendChild(d); }
   }
 
+  /**
+   * Geolocation success callback: show the new fix and enable saving.
+   * pos: GeolocationPosition.
+   */
   function onPosition(pos) {
     latest = pos;
     const c = pos.coords;
@@ -92,14 +169,22 @@
     $("spd").textContent = c.speed == null ? "—" : (c.speed * 3.6).toFixed(1) + " km/h";
     $("hdg").textContent = fmt(c.heading, 0, "°");
     $("time").textContent = new Date(pos.timestamp).toLocaleTimeString();
-    setStatus("Live GPS ✓", "ok");
-    $("saveBtn").disabled = false;
+    setStatus("Live GPS", "ok");
+    $("saveBtn").disabled = Boolean(storageError);
   }
+
+  /**
+   * Geolocation error callback: show the reason and drop the last fix so a stale position
+   * cannot be saved.
+   * err: GeolocationPositionError.
+   */
   function onError(err) {
     const msgs = { 1: "Location permission denied. Allow location for this site in your browser settings.",
                    2: "Position unavailable. Try going outside or turning on GPS.",
                    3: "GPS timed out. Still trying…" };
     setStatus(msgs[err.code] || err.message, "err");
+    latest = null;
+    $("saveBtn").disabled = true;
   }
 
   // ---------- actions ----------
@@ -142,16 +227,26 @@
 
   $("copyBtn").addEventListener("click", async () => {
     try { await navigator.clipboard.writeText(toCSV(loadPoints())); flash("CSV copied to clipboard."); }
-    catch { flash("Copy blocked by the browser.", true); }
+    catch (e) {
+      if (e.name !== "NotAllowedError") throw e;
+      flash("Copy blocked by the browser.", true);
+    }
   });
 
   $("clearBtn").addEventListener("click", () => { $("confirmBox").style.display = "block"; });
   $("confirmNo").addEventListener("click", () => { $("confirmBox").style.display = "none"; });
   $("confirmYes").addEventListener("click", () => {
-    savePoints([]); $("confirmBox").style.display = "none"; flash("All points cleared."); render();
+    $("confirmBox").style.display = "none";
+    if (!savePoints([])) return flash("Could not clear: browser storage is blocked.", true);
+    storageError = null;
+    for (const id of ["dlBtn", "shareBtn", "copyBtn"]) $(id).disabled = false;
+    $("saveBtn").disabled = !latest;
+    flash("All points cleared.");
+    render();
   });
 
   // ---------- start ----------
+  checkStorage();
   render();
   if (!window.isSecureContext) setStatus("This page must be opened over https:// for GPS to work.", "err");
   else if (!("geolocation" in navigator)) setStatus("This browser has no geolocation support.", "err");
