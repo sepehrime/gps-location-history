@@ -1,0 +1,9 @@
+[project]
+name = "gps-location-history"
+version = "0.1.0"
+description = "Import GPS Logger CSV exports into PostGIS"
+requires-python = ">=3.12"
+dependencies = ["psycopg[binary]>=3.2"]
+
+[dependency-groups]
+dev = ["pytest>=8"]
