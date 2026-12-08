@@ -6,4 +6,4 @@ The whole app, including its styles and script, is the single file `index.html`.
 
 ## Running
 
-Geolocation requires a secure context, so serve the folder over `https://` (or open it from `localhost`).
+Browsers only share location with pages loaded over `https://` (or from `localhost` on the same device). Opening the file straight from a phone's storage, or over plain `http://` on your local network, will not get a GPS fix; the page shows "This page must be opened over https://" instead.
