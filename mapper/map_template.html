@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GPS History Map</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+      integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+        integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+<style>
+html, body, #map { height: 100%; margin: 0; }
+body { font: 14px/1.4 system-ui, -apple-system, sans-serif; }
+.summary { position: absolute; top: 10px; left: 54px; z-index: 1000; background: #fff; padding: 6px 10px;
+           border-radius: 8px; box-shadow: 0 1px 4px rgba(0,0,0,.3); }
+.popup b { display: block; margin-bottom: 4px; }
+.popup span { display: block; color: #555; }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="summary" class="summary"></div>
+<script>
+{
+  const DATA = /*__GPS_DATA__*/null;
+  const ROUTE_GAP_MS = 60 * 60 * 1000;  // a gap longer than this starts a new route segment
+
+  /**
+   * Split points into route segments, breaking where consecutive saves are far apart in time.
+   * features: GeoJSON point features sorted by time.
+   * Returns: array of [lat, lon] arrays, one per segment.
+   */
+  function routeSegments(features) {
+    const segments = [];
+    let prev = null;
+    for (const f of features) {
+      const t = new Date(f.properties.time).getTime();
+      if (!prev || t - prev > ROUTE_GAP_MS) segments.push([]);
+      const [lon, lat] = f.geometry.coordinates;
+      segments.at(-1).push([lat, lon]);
+      prev = t;
+    }
+    return segments;
+  }
+
+  /**
+   * Build popup content with textContent so note text is never parsed as HTML.
+   * props: feature properties (time, note, accuracy_m, speed_mps).
+   * Returns: an HTMLElement for Leaflet's bindPopup.
+   */
+  function popupContent(props) {
+    const div = document.createElement("div");
+    div.className = "popup";
+    const lines = [
+      ["b", props.note || "Saved point"],
+      ["span", new Date(props.time).toLocaleString()],
+      ["span", props.accuracy_m == null ? "" : `Accuracy: ${Math.round(props.accuracy_m)} m`],
+      ["span", props.speed_mps == null ? "" : `Speed: ${(props.speed_mps * 3.6).toFixed(1)} km/h`],
+    ];
+    for (const [tag, text] of lines) {
+      if (!text) continue;
+      const el = document.createElement(tag);
+      el.textContent = text;
+      div.appendChild(el);
+    }
+    return div;
+  }
+
+  const map = L.map("map");
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom: 19,
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+  }).addTo(map);
+
+  const features = DATA.features;
+  const summary = document.getElementById("summary");
+  if (!features.length) {
+    map.setView([0, 0], 2);
+    summary.textContent = "No points in the database.";
+  } else {
+    for (const seg of routeSegments(features)) {
+      L.polyline(seg, { color: "#2563eb", weight: 4, opacity: 0.7 }).addTo(map);
+    }
+    const markers = features.map(f => {
+      const [lon, lat] = f.geometry.coordinates;
+      const noted = Boolean(f.properties.note);
+      const m = L.circleMarker([lat, lon], noted
+        ? { radius: 8, color: "#b91c1c", fillColor: "#ef4444", fillOpacity: 0.9, weight: 2 }
+        : { radius: 4, color: "#1e40af", fillColor: "#3b82f6", fillOpacity: 0.9, weight: 1 });
+      m.bindPopup(popupContent(f.properties));
+      if (noted) m.bindTooltip(f.properties.note);
+      return m.addTo(map);
+    });
+    map.fitBounds(L.featureGroup(markers).getBounds(), { padding: [30, 30] });
+    const first = new Date(features[0].properties.time), last = new Date(features.at(-1).properties.time);
+    summary.textContent = `${features.length} points, ${first.toLocaleDateString()} to ${last.toLocaleDateString()}`;
+  }
+}
+</script>
+</body>
+</html>

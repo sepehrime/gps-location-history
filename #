@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GPS History Map</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+      integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+        integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+<style>
+html, body, #map { height: 100%; margin: 0; }
+body { font: 14px/1.4 system-ui, -apple-system, sans-serif; }
+.summary { position: absolute; top: 10px; left: 54px; z-index: 1000; background: #fff; padding: 6px 10px;
+           border-radius: 8px; box-shadow: 0 1px 4px rgba(0,0,0,.3); }
+.popup b { display: block; margin-bottom: 4px; }
+.popup span { display: block; color: #555; }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="summary" class="summary"></div>
+<script>
+{
+  const DATA = {"type": "FeatureCollection", "features": [{"type": "Feature", "geometry": {"type": "Point", "coordinates": [-73.9707847, 40.7739923]}, "properties": {"time": "2026-11-14T09:00:12-06:00", "note": "Start: Bethesda Terrace, Central Park", "accuracy_m": 13.1, "speed_mps": 0}}, {"type": "Feature", "geometry": {"type": "Point", "coordinates": [-73.9745327, 40.7719762]}, "properties": {"time": "2026-11-14T09:13:07.817-06:00", "note": null, "accuracy_m": 7, "speed_mps": 1.25}}, {"type": "Feature", "geometry": {"type": "Point", "coordinates": [-73.978183, 40.7700932]}, "properties": {"time": "2026-11-14T09:17:52.635-06:00", "note": null, "accuracy_m": 15.6, "speed_mps": 1.13}}, {"type": "Feature", "geometry": {"type": "Point", "coordinates": [-73.9819523, 40.7680493]}, "properties": {"time": "2026-11-14T09:22:50.452-06:00", "note": "Columbus Circle", "accuracy_m": 12.1, "speed_mps": 0}}, {"type": "Feature", "geometry": {"type": "Point", "coordinates": [-73.9831056, 40.7647183]}, "properties": {"time": "2026-11-14T09:39:30.728-06:00", "note": null, "accuracy_m": 9.9, "speed_mps": 1.34}}, {"type": "Feature", "geometry": {"type": "Point", "coordinates": [-73.9843173, 40.7613743]}, "properties": {"time": "2026-11-14T09:45:02.004-06:00", "note": null, "accuracy_m": 12.1, "speed_mps": 1.22}}, {"type": "Feature", "geometry": {"type": "Point", "coordinates": [-73.9855032, 40.7579897]}, "properties": {"time": "2026-11-14T09:49:45.28-06:00", "note": "Times Square - crowded, slow walking", "accuracy_m": 4.8, "speed_mps": 0}}, {"type": "Feature", "geometry": {"type": "Point", "coordinates": [-73.9832331, 40.7536057]}, "properties": {"time": "2026-11-14T10:14:30.062-06:00", "note": "Bryant Park, coffee break", "accuracy_m": 16.9, "speed_mps": 0}}, {"type": "Feature", "geometry": {"type": "Point", "coordinates": [-73.9772447, 40.7527128]}, "properties": {"time": "2026-11-14T10:33:06.38-06:00", "note": "Grand Central, \"Whispering Gallery\"", "accuracy_m": 7.4, "speed_mps": 0}}, {"type": "Feature", "geometry": {"type": "Point", "coordinates": [-73.9814745, 40.7505468]}, "properties": {"time": "2026-11-14T10:58:38.527-06:00", "note": null, "accuracy_m": 17.7, "speed_mps": 1.25}}, {"type": "Feature", "geometry": {"type": "Point", "coordinates": [-73.9857172, 40.7484008]}, "properties": {"time": "2026-11-14T11:04:08.673-06:00", "note": "Empire State Building", "accuracy_m": 10.8, "speed_mps": 0}}, {"type": "Feature", "geometry": {"type": "Point", "coordinates": [-73.9877271, 40.7446951]}, "properties": {"time": "2026-11-14T11:17:01.708-06:00", "note": null, "accuracy_m": 8.4, "speed_mps": 1.36}}, {"type": "Feature", "geometry": {"type": "Point", "coordinates": [-73.9897159, 40.741071]}, "properties": {"time": "2026-11-14T11:22:24.742-06:00", "note": "Flatiron Building", "accuracy_m": 15.8, "speed_mps": 0}}, {"type": "Feature", "geometry": {"type": "Point", "coordinates": [-73.9911104, 40.7358964]}, "properties": {"time": "2026-11-14T11:49:58.682-06:00", "note": "Union Square Greenmarket", "accuracy_m": 14.2, "speed_mps": 0}}, {"type": "Feature", "geometry": {"type": "Point", "coordinates": [-73.9942613, 40.733337]}, "properties": {"time": "2026-11-14T12:13:53.235-06:00", "note": null, "accuracy_m": 8.9, "speed_mps": 1.21}}, {"type": "Feature", "geometry": {"type": "Point", "coordinates": [-73.9973225, 40.7307732]}, "properties": {"time": "2026-11-14T12:18:51.789-06:00", "note": "End: Washington Square Park arch", "accuracy_m": 7.1, "speed_mps": 0}}]};
+  const ROUTE_GAP_MS = 60 * 60 * 1000;  // a gap longer than this starts a new route segment
+
+  /**
+   * Split points into route segments, breaking where consecutive saves are far apart in time.
+   * features: GeoJSON point features sorted by time.
+   * Returns: array of [lat, lon] arrays, one per segment.
+   */
+  function routeSegments(features) {
+    const segments = [];
+    let prev = null;
+    for (const f of features) {
+      const t = new Date(f.properties.time).getTime();
+      if (!prev || t - prev > ROUTE_GAP_MS) segments.push([]);
+      const [lon, lat] = f.geometry.coordinates;
+      segments.at(-1).push([lat, lon]);
+      prev = t;
+    }
+    return segments;
+  }
+
+  /**
+   * Build popup content with textContent so note text is never parsed as HTML.
+   * props: feature properties (time, note, accuracy_m, speed_mps).
+   * Returns: an HTMLElement for Leaflet's bindPopup.
+   */
+  function popupContent(props) {
+    const div = document.createElement("div");
+    div.className = "popup";
+    const lines = [
+      ["b", props.note || "Saved point"],
+      ["span", new Date(props.time).toLocaleString()],
+      ["span", props.accuracy_m == null ? "" : `Accuracy: ${Math.round(props.accuracy_m)} m`],
+      ["span", props.speed_mps == null ? "" : `Speed: ${(props.speed_mps * 3.6).toFixed(1)} km/h`],
+    ];
+    for (const [tag, text] of lines) {
+      if (!text) continue;
+      const el = document.createElement(tag);
+      el.textContent = text;
+      div.appendChild(el);
+    }
+    return div;
+  }
+
+  const map = L.map("map");
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom: 19,
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+  }).addTo(map);
+
+  const features = DATA.features;
+  const summary = document.getElementById("summary");
+  if (!features.length) {
+    map.setView([0, 0], 2);
+    summary.textContent = "No points in the database.";
+  } else {
+    for (const seg of routeSegments(features)) {
+      L.polyline(seg, { color: "#2563eb", weight: 4, opacity: 0.7 }).addTo(map);
+    }
+    const markers = features.map(f => {
+      const [lon, lat] = f.geometry.coordinates;
+      const noted = Boolean(f.properties.note);
+      const m = L.circleMarker([lat, lon], noted
+        ? { radius: 8, color: "#b91c1c", fillColor: "#ef4444", fillOpacity: 0.9, weight: 2 }
+        : { radius: 4, color: "#1e40af", fillColor: "#3b82f6", fillOpacity: 0.9, weight: 1 });
+      m.bindPopup(popupContent(f.properties));
+      if (noted) m.bindTooltip(f.properties.note);
+      return m.addTo(map);
+    });
+    map.fitBounds(L.featureGroup(markers).getBounds(), { padding: [30, 30] });
+    const first = new Date(features[0].properties.time), last = new Date(features.at(-1).properties.time);
+    summary.textContent = `${features.length} points, ${first.toLocaleDateString()} to ${last.toLocaleDateString()}`;
+  }
+}
+</script>
+</body>
+</html>
